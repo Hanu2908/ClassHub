@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ChevronLeft, Edit2, Loader2, Search, Plus, Trash2 } from 'lucide-react';
+import { ChevronLeft, Edit2, Loader2, Search, Plus, Trash2, X } from 'lucide-react';
 import {
   useGlobalResources,
   useGlobalPYQs,
@@ -15,6 +15,7 @@ import { useAppStore } from '../../store/appStore';
 import { toast } from 'sonner';
 import { BottomSheet } from '../../components/BottomSheet';
 import { NavBar } from '../../components/NavBar';
+import { useDebounce } from '../../hooks/useDebounce';
 
 // ── CUSTOM THEME STYLES (Retaining retro-cyber dark violet style) ──
 const customTheme = {
@@ -54,6 +55,7 @@ export default function ResourceHubPage() {
   const [selectedBranch, setSelectedBranch] = useState<string>('ALL');
   const [isSearching, setIsSearching] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const debouncedSearchQuery = useDebounce(searchQuery, 300);
   
   // ── Edit/Add Subject BottomSheet state ──
   const [editingResource, setEditingResource] = useState<GlobalResource | null>(null);
@@ -224,8 +226,9 @@ export default function ResourceHubPage() {
     }
   };
 
-  // ── Subject & Branch Filtering ──
+  // ── Subject, Branch & PYQ Filtering ──
   const filteredResources = useMemo(() => {
+    const query = debouncedSearchQuery.trim().toLowerCase();
     return rawResources.filter(r => {
       // 1. Semester matching
       if (selectedSemester !== 'ALL' && r.semester !== selectedSemester) return false;
@@ -238,8 +241,7 @@ export default function ResourceHubPage() {
       }
 
       // 3. Search query matching
-      if (searchQuery.trim() !== '') {
-        const query = searchQuery.toLowerCase();
+      if (query !== '') {
         const codeMatch = r.subjectCode.toLowerCase().includes(query);
         const nameMatch = r.subjectName.toLowerCase().includes(query);
         if (!codeMatch && !nameMatch) return false;
@@ -247,7 +249,22 @@ export default function ResourceHubPage() {
 
       return true;
     });
-  }, [rawResources, selectedSemester, selectedBranch, searchQuery]);
+  }, [rawResources, selectedSemester, selectedBranch, debouncedSearchQuery]);
+
+  const filteredPYQs = useMemo(() => {
+    const query = debouncedSearchQuery.trim().toLowerCase();
+    if (query === '') return rawPYQs;
+
+    return rawPYQs.filter(paper => {
+      const yearMatch = paper.year.toLowerCase().includes(query);
+      const semesterMatch = paper.semester.toLowerCase().includes(query);
+      const titleMatch = `end-term ${paper.year}`.toLowerCase().includes(query);
+      const latestMatch = paper.isLatest && 'latest'.includes(query);
+      return yearMatch || semesterMatch || titleMatch || latestMatch;
+    });
+  }, [rawPYQs, debouncedSearchQuery]);
+
+  const hasActiveSearch = debouncedSearchQuery.trim() !== '';
 
   const semestersList = ['Semester I', 'Semester II', 'Semester III', 'Semester IV', 'ALL'];
   const branchesList = ['ALL', 'IT', 'CSE', 'ME', 'EC'];
@@ -279,25 +296,51 @@ export default function ResourceHubPage() {
       }}>
         {isSearching ? (
           <div style={{ display: 'flex', alignItems: 'center', width: '100%', gap: '10px' }}>
-            <input
-              type="text"
-              autoFocus
-              placeholder="Search subject code or name..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              style={{
-                flex: 1,
-                background: 'rgba(255,255,255,0.04)',
-                border: `1px solid ${customTheme.borderMid}`,
-                borderRadius: '4px',
-                padding: '6px 12px',
-                fontFamily: customTheme.fontMono,
-                fontSize: '13px',
-                color: customTheme.textPrimary,
-                outline: 'none',
-              }}
-            />
+            <div style={{ position: 'relative', flex: 1, display: 'flex', alignItems: 'center' }}>
+              <input
+                type="text"
+                autoFocus
+                aria-label="Search resources"
+                placeholder="Search subject code, name, or PYQs..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                style={{
+                  width: '100%',
+                  background: 'rgba(255,255,255,0.04)',
+                  border: `1px solid ${customTheme.borderMid}`,
+                  borderRadius: '4px',
+                  padding: searchQuery ? '6px 32px 6px 12px' : '6px 12px',
+                  fontFamily: customTheme.fontMono,
+                  fontSize: '13px',
+                  color: customTheme.textPrimary,
+                  outline: 'none',
+                }}
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => setSearchQuery('')}
+                  style={{
+                    position: 'absolute',
+                    right: '8px',
+                    background: 'none',
+                    border: 'none',
+                    color: customTheme.textSecondary,
+                    cursor: 'pointer',
+                    padding: '2px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
             <button
+              type="button"
+              aria-label="Close search"
               onClick={() => { setIsSearching(false); setSearchQuery(''); }}
               style={{
                 background: 'none',
@@ -473,6 +516,40 @@ export default function ResourceHubPage() {
 
         {!loadingResources && !loadingPYQs && (
           <>
+            {hasActiveSearch && filteredResources.length === 0 && filteredPYQs.length === 0 ? (
+              <div style={{
+                border: `1px dashed ${customTheme.borderMid}`,
+                padding: '40px 24px',
+                textAlign: 'center',
+                color: customTheme.textSecondary,
+                fontSize: '13px',
+                borderRadius: '4px',
+                background: customTheme.bgCard,
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: '12px',
+              }}>
+                <span>No matching resources found</span>
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  style={{
+                    background: 'none',
+                    border: `1px solid ${customTheme.accent}`,
+                    color: customTheme.accent,
+                    fontFamily: customTheme.fontMono,
+                    fontSize: '12px',
+                    padding: '4px 10px',
+                    cursor: 'pointer',
+                    borderRadius: '4px',
+                  }}
+                >
+                  Reset search
+                </button>
+              </div>
+            ) : (
+              <>
             {/* 📚 1. SUBJECTS VAULT */}
             <section style={{ marginBottom: '32px' }}>
               <div style={{
@@ -729,7 +806,7 @@ export default function ResourceHubPage() {
                 End-term question papers — all subjects combined
               </p>
 
-              {rawPYQs.length === 0 ? (
+              {filteredPYQs.length === 0 ? (
                 <div style={{
                   border: `1px dashed ${customTheme.borderMid}`,
                   padding: '24px',
@@ -737,11 +814,11 @@ export default function ResourceHubPage() {
                   color: customTheme.textDim,
                   fontSize: '12px'
                 }}>
-                  No PYQ papers available yet
+                  {hasActiveSearch ? 'No matching PYQ papers found' : 'No PYQ papers available yet'}
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  {rawPYQs.map(paper => (
+                  {filteredPYQs.map(paper => (
                     <div
                       key={paper.id}
                       style={{
@@ -833,6 +910,8 @@ export default function ResourceHubPage() {
                 </div>
               )}
             </section>
+              </>
+            )}
 
             {/* 💬 footer notes */}
             <footer style={{

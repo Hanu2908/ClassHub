@@ -1,12 +1,106 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
 import React from "react";
-import { render, screen, cleanup } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, act } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { Dialog } from "../../src/components/ui/Dialog";
 import { Tooltip } from "../../src/components/ui/Tooltip";
 import { DropdownMenu } from "../../src/components/ui/DropdownMenu";
 import { DatePicker } from "../../src/components/ui/DatePicker";
 import { BottomSheet } from "../../src/components/BottomSheet";
+import ResourceHubPage from "../../src/pages/app/ResourceHubPage";
 import { LazyMotion, domAnimation } from "motion/react";
+
+const mockResources = [
+  {
+    id: "res-1",
+    subjectCode: "CSUL201",
+    subjectName: "OOP / C++",
+    semester: "Semester II",
+    branch: "CSE/IT",
+    accentColor: "#8B5CF6",
+    syllabusUrl: "https://example.com/syllabus",
+    notesUrl: "",
+    pyqsUrl: "",
+    practiceUrl: "",
+    labUrl: "",
+    updatedAt: null,
+    updatedBy: null,
+  },
+  {
+    id: "res-2",
+    subjectCode: "MAUL201",
+    subjectName: "Discrete Mathematics",
+    semester: "Semester II",
+    branch: "ALL",
+    accentColor: "#f5c518",
+    syllabusUrl: "",
+    notesUrl: "https://example.com/notes",
+    pyqsUrl: "",
+    practiceUrl: "",
+    labUrl: "",
+    updatedAt: null,
+    updatedBy: null,
+  },
+  {
+    id: "res-3",
+    subjectCode: "MEUL201",
+    subjectName: "Engineering Thermodynamics",
+    semester: "Semester II",
+    branch: "ME",
+    accentColor: "#00d4ff",
+    syllabusUrl: "",
+    notesUrl: "",
+    pyqsUrl: "",
+    practiceUrl: "",
+    labUrl: "",
+    updatedAt: null,
+    updatedBy: null,
+  },
+  {
+    id: "res-4",
+    subjectCode: "PHUL101",
+    subjectName: "Engineering Physics",
+    semester: "Semester I",
+    branch: "ALL",
+    accentColor: "#4ADE80",
+    syllabusUrl: "",
+    notesUrl: "",
+    pyqsUrl: "",
+    practiceUrl: "",
+    labUrl: "",
+    updatedAt: null,
+    updatedBy: null,
+  },
+];
+
+const mockPYQs = [
+  {
+    id: "pyq-1",
+    semester: "Semester II",
+    year: "2025",
+    url: "https://example.com/pyq-2025",
+    isLatest: true,
+    createdAt: "2026-01-01T00:00:00Z",
+  },
+  {
+    id: "pyq-2",
+    semester: "Semester I",
+    year: "2024",
+    url: "https://example.com/pyq-2024",
+    isLatest: false,
+    createdAt: "2025-01-01T00:00:00Z",
+  },
+];
+
+vi.mock("../../src/hooks/useGlobalResources", () => ({
+  useGlobalResources: () => ({ data: mockResources, isLoading: false }),
+  useGlobalPYQs: () => ({ data: mockPYQs, isLoading: false }),
+  useUpdateGlobalResource: () => ({ mutateAsync: vi.fn() }),
+  useCreateGlobalResource: () => ({ mutateAsync: vi.fn() }),
+  useDeleteGlobalResource: () => ({ mutateAsync: vi.fn() }),
+  useCreateGlobalPYQ: () => ({ mutateAsync: vi.fn() }),
+  useDeleteGlobalPYQ: () => ({ mutateAsync: vi.fn() }),
+}));
 
 // Helper wrapper for LazyMotion to avoid errors about motion context in unit tests
 const wrapWithLazyMotion = (ui: React.ReactElement) => {
@@ -18,6 +112,7 @@ const wrapWithLazyMotion = (ui: React.ReactElement) => {
 };
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
 });
 
@@ -181,6 +276,136 @@ describe("Radix & Motion Components", () => {
       document.body.removeChild(input);
       document.body.removeChild(textarea);
       window.removeEventListener("keydown", handleKeyDown);
+    });
+  });
+
+  describe("ResourceHubPage Debounced Search", () => {
+    const renderResourceHub = () =>
+      render(
+        <MemoryRouter initialEntries={["/app/resources"]}>
+          <LazyMotion features={domAnimation}>
+            <ResourceHubPage />
+          </LazyMotion>
+        </MemoryRouter>
+      );
+
+    it("reflects input immediately while debouncing catalog filtering across rapid keystrokes", () => {
+      vi.useFakeTimers();
+      renderResourceHub();
+
+      fireEvent.click(screen.getByRole("button", { name: /search/i }));
+      const searchInput = screen.getByLabelText("Search resources") as HTMLInputElement;
+
+      fireEvent.change(searchInput, { target: { value: "O" } });
+      expect(searchInput.value).toBe("O");
+
+      act(() => {
+        vi.advanceTimersByTime(100);
+      });
+      expect(screen.getByText("Discrete Mathematics")).toBeDefined();
+
+      fireEvent.change(searchInput, { target: { value: "OO" } });
+      expect(searchInput.value).toBe("OO");
+
+      act(() => {
+        vi.advanceTimersByTime(100);
+      });
+      expect(screen.getByText("Discrete Mathematics")).toBeDefined();
+
+      fireEvent.change(searchInput, { target: { value: "OOP" } });
+      expect(searchInput.value).toBe("OOP");
+
+      // Not filtered yet at 299ms after final keystroke
+      act(() => {
+        vi.advanceTimersByTime(299);
+      });
+      expect(screen.getByText("Discrete Mathematics")).toBeDefined();
+      expect(screen.getByText("End-Term 2025")).toBeDefined();
+
+      // Filtered once 300ms pause completes
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(screen.getByText("OOP / C++")).toBeDefined();
+      expect(screen.queryByText("Discrete Mathematics")).toBeNull();
+      expect(screen.queryByText("End-Term 2025")).toBeNull();
+    });
+
+    it("returns accurate results for valid queries across resources, PYQs, and tab filters", () => {
+      vi.useFakeTimers();
+      renderResourceHub();
+
+      // Search by PYQ year
+      fireEvent.click(screen.getByRole("button", { name: /search/i }));
+      const searchInput = screen.getByLabelText("Search resources") as HTMLInputElement;
+
+      fireEvent.change(searchInput, { target: { value: "2025" } });
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(screen.getByText("End-Term 2025")).toBeDefined();
+      expect(screen.queryByText("End-Term 2024")).toBeNull();
+      expect(screen.queryByText("OOP / C++")).toBeNull();
+
+      // Compose semester + branch filters with search query
+      fireEvent.change(searchInput, { target: { value: "Engineering" } });
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(screen.getByText("Engineering Thermodynamics")).toBeDefined();
+      expect(screen.queryByText("Engineering Physics")).toBeNull();
+
+      // Switch to Semester I -> matches Engineering Physics instead
+      fireEvent.click(screen.getByRole("button", { name: "Sem I" }));
+      expect(screen.getByText("Engineering Physics")).toBeDefined();
+      expect(screen.queryByText("Engineering Thermodynamics")).toBeNull();
+
+      // Switch to ALL semesters and filter by ME branch
+      fireEvent.click(screen.getByRole("button", { name: "ALL" }));
+      fireEvent.change(screen.getByRole("combobox"), { target: { value: "ME" } });
+      expect(screen.getByText("Engineering Thermodynamics")).toBeDefined();
+      expect(screen.getByText("Engineering Physics")).toBeDefined();
+
+      // Non-matching query displays empty state
+      fireEvent.change(searchInput, { target: { value: "nonexistent-subject-xyz" } });
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(screen.getByText("No matching resources found")).toBeDefined();
+    });
+
+    it("immediately resets filtered view when clearing search via input or clear button", () => {
+      vi.useFakeTimers();
+      renderResourceHub();
+
+      fireEvent.click(screen.getByRole("button", { name: /search/i }));
+      const searchInput = screen.getByLabelText("Search resources") as HTMLInputElement;
+
+      // Filter down to OOP / C++
+      fireEvent.change(searchInput, { target: { value: "OOP" } });
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(screen.queryByText("Discrete Mathematics")).toBeNull();
+
+      // Backspace / clear input to empty restores catalog immediately without 300ms delay
+      fireEvent.change(searchInput, { target: { value: "" } });
+      expect(screen.getByText("Discrete Mathematics")).toBeDefined();
+      expect(screen.getByText("OOP / C++")).toBeDefined();
+      expect(screen.getByText("End-Term 2025")).toBeDefined();
+
+      // Filter again and reset via inline Clear search button immediately
+      fireEvent.change(searchInput, { target: { value: "MAUL201" } });
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(screen.queryByText("OOP / C++")).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+      expect(searchInput.value).toBe("");
+      expect(screen.getByText("OOP / C++")).toBeDefined();
+      expect(screen.getByText("Discrete Mathematics")).toBeDefined();
+      expect(screen.getByText("End-Term 2025")).toBeDefined();
     });
   });
 });
