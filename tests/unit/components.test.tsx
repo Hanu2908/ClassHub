@@ -8,6 +8,7 @@ import { DropdownMenu } from "../../src/components/ui/DropdownMenu";
 import { DatePicker } from "../../src/components/ui/DatePicker";
 import { BottomSheet } from "../../src/components/BottomSheet";
 import ResourceHubPage from "../../src/pages/app/ResourceHubPage";
+import { useAppStore } from "../../src/store/appStore";
 import { LazyMotion, domAnimation } from "motion/react";
 
 const mockResources = [
@@ -90,6 +91,14 @@ const mockPYQs = [
     isLatest: false,
     createdAt: "2025-01-01T00:00:00Z",
   },
+  {
+    id: "pyq-3",
+    semester: "Semester IV",
+    year: "2023",
+    url: "https://example.com/pyq-2023",
+    isLatest: false,
+    createdAt: "2024-01-01T00:00:00Z",
+  },
 ];
 
 vi.mock("../../src/hooks/useGlobalResources", () => ({
@@ -113,6 +122,7 @@ const wrapWithLazyMotion = (ui: React.ReactElement) => {
 
 afterEach(() => {
   vi.useRealTimers();
+  useAppStore.setState({ authUser: null, role: "student" });
   cleanup();
 });
 
@@ -401,11 +411,100 @@ describe("Radix & Motion Components", () => {
       });
       expect(screen.queryByText("OOP / C++")).toBeNull();
 
-      fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+      const clearButton = screen.getByRole("button", { name: "Clear search" });
+      expect(clearButton.style.minWidth).toBe("44px");
+      expect(clearButton.style.minHeight).toBe("44px");
+      clearButton.focus();
+      fireEvent.click(clearButton);
       expect(searchInput.value).toBe("");
+      expect(document.activeElement).toBe(searchInput);
       expect(screen.getByText("OOP / C++")).toBeDefined();
       expect(screen.getByText("Discrete Mathematics")).toBeDefined();
       expect(screen.getByText("End-Term 2025")).toBeDefined();
+    });
+
+    it("avoids substring false positives in PYQ search while supporting exact semester labels", () => {
+      vi.useFakeTimers();
+      renderResourceHub();
+
+      fireEvent.click(screen.getByRole("button", { name: /search/i }));
+      const searchInput = screen.getByLabelText("Search resources") as HTMLInputElement;
+
+      // Searching "me" should match ME subject, not every PYQ via "Se[me]ster"
+      fireEvent.change(searchInput, { target: { value: "me" } });
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(screen.getByText("Engineering Thermodynamics")).toBeDefined();
+      expect(screen.queryByText("End-Term 2025")).toBeNull();
+      expect(screen.queryByText("End-Term 2024")).toBeNull();
+      expect(screen.queryByText("End-Term 2023")).toBeNull();
+
+      // Searching "test" should not match isLatest PYQ via "la[test]"
+      fireEvent.change(searchInput, { target: { value: "test" } });
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(screen.queryByText("End-Term 2025")).toBeNull();
+      expect(screen.getByText("No matching resources found")).toBeDefined();
+
+      // Searching "semester i" or "sem i" should only match Semester I, not Semester II or IV
+      fireEvent.change(searchInput, { target: { value: "semester i" } });
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(screen.getByText("End-Term 2024")).toBeDefined();
+      expect(screen.queryByText("End-Term 2025")).toBeNull();
+      expect(screen.queryByText("End-Term 2023")).toBeNull();
+
+      fireEvent.change(searchInput, { target: { value: "sem i" } });
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(screen.getByText("End-Term 2024")).toBeDefined();
+      expect(screen.queryByText("End-Term 2025")).toBeNull();
+      expect(screen.queryByText("End-Term 2023")).toBeNull();
+    });
+
+    it("keeps admin add buttons available and offers semester expansion on empty search results", () => {
+      vi.useFakeTimers();
+      useAppStore.setState({
+        role: "cr",
+        authUser: {
+          id: "admin-1",
+          name: "CR Admin",
+          email: "cr@skit.ac.in",
+          avatarUrl: null,
+          role: "cr",
+          crRank: "primary",
+          sectionId: "sec-1",
+          sectionRoll: "1",
+          universityRoll: "24ESKIT001",
+          dayScholar: true,
+          notificationsEnabled: false,
+          isDeveloper: false,
+        },
+      });
+      renderResourceHub();
+
+      fireEvent.click(screen.getByRole("button", { name: /search/i }));
+      const searchInput = screen.getByLabelText("Search resources") as HTMLInputElement;
+
+      // Search for Semester I subject while default Semester II tab is active
+      fireEvent.change(searchInput, { target: { value: "Engineering Physics" } });
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+
+      expect(screen.getByText("No matching resources found")).toBeDefined();
+      expect(screen.getByText(/in Semester II/)).toBeDefined();
+      expect(screen.getByRole("button", { name: /\[\s*ADD SUBJECT\s*\]/i })).toBeDefined();
+      expect(screen.getByRole("button", { name: /\[\s*ADD PYQ\s*\]/i })).toBeDefined();
+
+      // Expanding to all semesters immediately surfaces the matching subject
+      fireEvent.click(screen.getByRole("button", { name: "Search all semesters" }));
+      expect(screen.getByText("Engineering Physics")).toBeDefined();
+      expect(screen.queryByText("No matching resources found")).toBeNull();
     });
   });
 });

@@ -1,10 +1,11 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ChevronLeft, Edit2, Loader2, Search, Plus, Trash2, X } from 'lucide-react';
 import {
   useGlobalResources,
   useGlobalPYQs,
   type GlobalResource,
+  type GlobalPYQ,
   useUpdateGlobalResource,
   useCreateGlobalResource,
   useDeleteGlobalResource,
@@ -35,6 +36,49 @@ const customTheme = {
   fontMono: "var(--font-mono)",
 };
 
+const adminAddButtonStyle: CSSProperties = {
+  background: 'none',
+  border: `1px solid ${customTheme.accent}`,
+  color: customTheme.accent,
+  fontFamily: customTheme.fontMono,
+  fontSize: '12px',
+  padding: '3px 8px',
+  display: 'flex',
+  alignItems: 'center',
+  gap: '4px',
+  cursor: 'pointer',
+};
+
+const emptyActionButtonStyle = (accent = false): CSSProperties => ({
+  background: 'none',
+  border: `1px solid ${accent ? customTheme.accent : customTheme.borderMid}`,
+  color: accent ? customTheme.accent : customTheme.textSecondary,
+  fontFamily: customTheme.fontMono,
+  fontSize: '12px',
+  padding: '5px 10px',
+  cursor: 'pointer',
+  borderRadius: '4px',
+});
+
+/** Normalize "Semester I" / "Sem I" labels so whole-semester queries match either form. */
+function normalizeSemesterToken(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, ' ').replace(/^semester\s+/, 'sem ');
+}
+
+/**
+ * Match a PYQ paper against a trimmed, lowercased search query without broad substring
+ * false positives (e.g. "me" matching "Semester" or "test" matching "Latest").
+ */
+function matchesPYQQuery(paper: GlobalPYQ, query: string): boolean {
+  const yearLower = paper.year.toLowerCase();
+  const titleLower = `end-term ${yearLower}`;
+  if (yearLower.includes(query) || titleLower.includes(query)) {
+    return true;
+  }
+
+  return normalizeSemesterToken(query) === normalizeSemesterToken(paper.semester);
+}
+
 export default function ResourceHubPage() {
   const navigate = useNavigate();
   const { authUser } = useAppStore();
@@ -56,6 +100,12 @@ export default function ResourceHubPage() {
   const [isSearching, setIsSearching] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const debouncedSearchQuery = useDebounce(searchQuery, 300);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const handleClearSearch = () => {
+    setSearchQuery('');
+    searchInputRef.current?.focus();
+  };
   
   // ── Edit/Add Subject BottomSheet state ──
   const [editingResource, setEditingResource] = useState<GlobalResource | null>(null);
@@ -255,13 +305,7 @@ export default function ResourceHubPage() {
     const query = debouncedSearchQuery.trim().toLowerCase();
     if (query === '') return rawPYQs;
 
-    return rawPYQs.filter(paper => {
-      const yearMatch = paper.year.toLowerCase().includes(query);
-      const semesterMatch = paper.semester.toLowerCase().includes(query);
-      const titleMatch = `end-term ${paper.year}`.toLowerCase().includes(query);
-      const latestMatch = paper.isLatest && 'latest'.includes(query);
-      return yearMatch || semesterMatch || titleMatch || latestMatch;
-    });
+    return rawPYQs.filter(paper => matchesPYQQuery(paper, query));
   }, [rawPYQs, debouncedSearchQuery]);
 
   const hasActiveSearch = debouncedSearchQuery.trim() !== '';
@@ -298,6 +342,7 @@ export default function ResourceHubPage() {
           <div style={{ display: 'flex', alignItems: 'center', width: '100%', gap: '10px' }}>
             <div style={{ position: 'relative', flex: 1, display: 'flex', alignItems: 'center' }}>
               <input
+                ref={searchInputRef}
                 type="text"
                 autoFocus
                 aria-label="Search resources"
@@ -309,7 +354,7 @@ export default function ResourceHubPage() {
                   background: 'rgba(255,255,255,0.04)',
                   border: `1px solid ${customTheme.borderMid}`,
                   borderRadius: '4px',
-                  padding: searchQuery ? '6px 32px 6px 12px' : '6px 12px',
+                  padding: searchQuery ? '8px 44px 8px 12px' : '8px 12px',
                   fontFamily: customTheme.fontMono,
                   fontSize: '13px',
                   color: customTheme.textPrimary,
@@ -320,21 +365,26 @@ export default function ResourceHubPage() {
                 <button
                   type="button"
                   aria-label="Clear search"
-                  onClick={() => setSearchQuery('')}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={handleClearSearch}
                   style={{
                     position: 'absolute',
-                    right: '8px',
+                    right: '0',
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    minWidth: '44px',
+                    minHeight: '44px',
                     background: 'none',
                     border: 'none',
                     color: customTheme.textSecondary,
                     cursor: 'pointer',
-                    padding: '2px',
+                    padding: '8px',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                   }}
                 >
-                  <X size={14} />
+                  <X size={15} />
                 </button>
               )}
             </div>
@@ -519,7 +569,7 @@ export default function ResourceHubPage() {
             {hasActiveSearch && filteredResources.length === 0 && filteredPYQs.length === 0 ? (
               <div style={{
                 border: `1px dashed ${customTheme.borderMid}`,
-                padding: '40px 24px',
+                padding: '36px 24px',
                 textAlign: 'center',
                 color: customTheme.textSecondary,
                 fontSize: '13px',
@@ -528,25 +578,71 @@ export default function ResourceHubPage() {
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'center',
-                gap: '12px',
+                gap: '10px',
               }}>
-                <span>No matching resources found</span>
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  style={{
-                    background: 'none',
-                    border: `1px solid ${customTheme.accent}`,
-                    color: customTheme.accent,
-                    fontFamily: customTheme.fontMono,
-                    fontSize: '12px',
-                    padding: '4px 10px',
-                    cursor: 'pointer',
-                    borderRadius: '4px',
-                  }}
-                >
-                  Reset search
-                </button>
+                <span style={{ color: customTheme.textPrimary, fontWeight: 600 }}>
+                  No matching resources found
+                </span>
+                {(selectedSemester !== 'ALL' || selectedBranch !== 'ALL') && (
+                  <span style={{ fontSize: '12px', color: customTheme.textDim }}>
+                    Filtering {selectedSemester === 'ALL' ? 'all semesters' : `in ${selectedSemester}`}
+                    {selectedBranch !== 'ALL' ? ` · ${selectedBranch}` : ''}
+                  </span>
+                )}
+                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '8px', marginTop: '4px' }}>
+                  {selectedSemester !== 'ALL' && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSemester('ALL')}
+                      style={emptyActionButtonStyle(true)}
+                    >
+                      Search all semesters
+                    </button>
+                  )}
+                  {selectedBranch !== 'ALL' && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedBranch('ALL')}
+                      style={emptyActionButtonStyle()}
+                    >
+                      All branches
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleClearSearch}
+                    style={emptyActionButtonStyle()}
+                  >
+                    Reset search
+                  </button>
+                </div>
+                {isAdmin && (
+                  <div style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    justifyContent: 'center',
+                    gap: '8px',
+                    marginTop: '8px',
+                    paddingTop: '12px',
+                    borderTop: `1px solid ${customTheme.borderFaint}`,
+                    width: '100%',
+                  }}>
+                    <button
+                      type="button"
+                      onClick={handleOpenAddSubject}
+                      style={adminAddButtonStyle}
+                    >
+                      <Plus size={10} /> [ ADD SUBJECT ]
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsAddingPYQ(true)}
+                      style={adminAddButtonStyle}
+                    >
+                      <Plus size={10} /> [ ADD PYQ ]
+                    </button>
+                  </div>
+                )}
               </div>
             ) : (
               <>
@@ -575,18 +671,7 @@ export default function ResourceHubPage() {
                 {isAdmin && (
                   <button
                     onClick={handleOpenAddSubject}
-                    style={{
-                      background: 'none',
-                      border: `1px solid ${customTheme.accent}`,
-                      color: customTheme.accent,
-                      fontFamily: customTheme.fontMono,
-                      fontSize: '12px',
-                      padding: '3px 8px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '4px',
-                      cursor: 'pointer'
-                    }}
+                    style={adminAddButtonStyle}
                   >
                     <Plus size={10} /> [ ADD SUBJECT ]
                   </button>
@@ -599,9 +684,26 @@ export default function ResourceHubPage() {
                   padding: '32px',
                   textAlign: 'center',
                   color: customTheme.textDim,
-                  fontSize: '12px'
+                  fontSize: '12px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  gap: '10px',
                 }}>
-                  No subjects found matching filters
+                  <span>
+                    {hasActiveSearch && selectedSemester !== 'ALL'
+                      ? `No subjects found in ${selectedSemester}`
+                      : 'No subjects found matching filters'}
+                  </span>
+                  {hasActiveSearch && selectedSemester !== 'ALL' && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSemester('ALL')}
+                      style={emptyActionButtonStyle(true)}
+                    >
+                      Search all semesters
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div style={{
@@ -780,18 +882,7 @@ export default function ResourceHubPage() {
                 {isAdmin && (
                   <button
                     onClick={() => setIsAddingPYQ(true)}
-                    style={{
-                      background: 'none',
-                      border: `1px solid ${customTheme.accent}`,
-                      color: customTheme.accent,
-                      fontFamily: customTheme.fontMono,
-                      fontSize: '12px',
-                      padding: '3px 8px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '4px',
-                      cursor: 'pointer'
-                    }}
+                    style={adminAddButtonStyle}
                   >
                     <Plus size={10} /> [ ADD PYQ ]
                   </button>
